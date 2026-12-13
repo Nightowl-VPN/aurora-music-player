@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: aurora-native-android-build
+  group: aurora-native-android-build-v2
   cancel-in-progress: true
 
 jobs:
