@@ -557,10 +557,10 @@ public final class MainActivity extends ComponentActivity {
         actions.setPadding(0, dp(17), 0, 0);
         TextView scan = actionButton("Scan my music", true);
         scan.setOnClickListener(v -> requestAudioPermission());
-        TextView import = actionButton("＋ Import files", false);
-        import.setOnClickListener(v -> openAudioPicker());
+        TextView importButton = actionButton("＋ Import files", false);
+        importButton.setOnClickListener(v -> openAudioPicker());
         actions.addView(scan, weightParams(1, 46, dp(7)));
-        actions.addView(import, weightParams(1, 46, dp(7)));
+        actions.addView(importButton, weightParams(1, 46, dp(7)));
         hero.addView(actions);
         pageContainer.addView(hero, marginParams(-1, -2, 0, 0, 0, 15));
 
@@ -596,10 +596,10 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout actions = horizontal();
         TextView scan = actionButton("↻ Scan device", false);
         scan.setOnClickListener(v -> requestAudioPermission());
-        TextView import = actionButton("＋ Import audio", true);
-        import.setOnClickListener(v -> openAudioPicker());
+        TextView importButton = actionButton("＋ Import audio", true);
+        importButton.setOnClickListener(v -> openAudioPicker());
         actions.addView(scan, weightParams(1, 44, dp(5)));
-        actions.addView(import, weightParams(1, 44, dp(5)));
+        actions.addView(importButton, weightParams(1, 44, dp(5)));
         pageContainer.addView(actions, marginParams(-1, -2, 0, dp(14), 0, 12));
 
         EditText search = new EditText(this);
