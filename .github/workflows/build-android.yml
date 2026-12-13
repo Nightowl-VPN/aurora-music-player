@@ -1,0 +1,68 @@
+name: Build Aurora Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "index.html"
+      - "app.js"
+      - "app.bundle.gz"
+      - "styles-loader.js"
+      - "styles.bundle.gz"
+      - "liquid-glass.css"
+      - "manifest.json"
+      - "assets/**"
+      - ".github/workflows/build-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aurora-android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Assemble installable debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build APK
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        working-directory: android
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-Music-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish latest APK release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          if gh release view android-build >/dev/null 2>&1; then
+            gh release upload android-build "$APK" --clobber
+            gh release edit android-build --title "Aurora Music Player — Android APK" --notes "Installable Android debug APK built from the latest main branch. This app includes the offline music player packaged inside the APK."
+          else
+            gh release create android-build "$APK" --target main --prerelease --title "Aurora Music Player — Android APK" --notes "Installable Android debug APK. The web music player assets are packaged locally inside the APK for offline-first use."
+          fi
