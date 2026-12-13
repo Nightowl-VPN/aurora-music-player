@@ -75,13 +75,13 @@ public final class MainActivity extends Activity {
     private static final int REQ_IMPORT_AUDIO = 1003;
     private static final int REQ_IMPORT_LYRICS = 1004;
 
-    private static final int BG = Color.rgb(8, 9, 15);
-    private static final int PANEL = Color.rgb(26, 27, 39);
-    private static final int PANEL_LIGHT = Color.rgb(38, 38, 53);
-    private static final int WHITE = Color.rgb(248, 247, 252);
-    private static final int MUTED = Color.rgb(165, 164, 180);
-    private static final int PINK = Color.rgb(255, 83, 119);
-    private static final int PURPLE = Color.rgb(160, 128, 242);
+    private static final int BG = Color.BLACK;
+    private static final int PANEL = Color.rgb(28, 28, 30);
+    private static final int PANEL_LIGHT = Color.rgb(40, 40, 42);
+    private static final int WHITE = Color.rgb(248, 248, 248);
+    private static final int MUTED = Color.rgb(151, 151, 156);
+    private static final int PINK = Color.rgb(255, 128, 82); // Aurora warm-orange accent
+    private static final int PURPLE = Color.rgb(220, 112, 73);
 
     private final Executor diskExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -149,8 +149,9 @@ public final class MainActivity extends Activity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Window window = getWindow();
-        window.setStatusBarColor(BG);
-        window.setNavigationBarColor(BG);
+        window.setStatusBarColor(Color.BLACK);
+        window.setNavigationBarColor(Color.BLACK);
+        window.getDecorView().setSystemUiVisibility(0);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         loadLocalPreferences();
@@ -482,12 +483,12 @@ public final class MainActivity extends Activity {
                 .putString("playlists", object.toString()).apply();
     }
 
+
     private void renderMain() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(12, 11, 20), BG, Color.rgb(17, 14, 26)}));
-        root.setPadding(dp(16), dp(8), dp(16), dp(6));
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(15), dp(6), dp(15), dp(5));
         setContentView(root);
 
         buildTopBar(root);
@@ -495,7 +496,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
-        scroll.setPadding(0, dp(10), 0, dp(12));
+        scroll.setPadding(0, dp(8), 0, dp(10));
         pageContainer = new LinearLayout(this);
         pageContainer.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(pageContainer, new ScrollView.LayoutParams(
@@ -517,29 +518,36 @@ public final class MainActivity extends Activity {
         refreshLiveUi();
     }
 
+
     private void buildTopBar(LinearLayout parent) {
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = horizontal();
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(4), dp(8), dp(4), dp(10));
-        TextView logo = makeText("A", 22, WHITE, true);
-        logo.setGravity(Gravity.CENTER);
-        GradientDrawable logoBg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, new int[]{PINK, PURPLE});
-        logoBg.setCornerRadius(dp(13));
-        logo.setBackground(logoBg);
-        bar.addView(logo, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        bar.setPadding(dp(2), dp(10), dp(2), dp(11));
 
-        LinearLayout brand = new LinearLayout(this);
-        brand.setOrientation(LinearLayout.VERTICAL);
-        brand.setPadding(dp(11), 0, 0, 0);
-        brand.addView(makeText("AURORA", 18, WHITE, true));
-        brand.addView(makeText("M U S I C   P L A Y E R", 9, MUTED, true));
-        bar.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        String heading;
+        switch (currentPage) {
+            case "library": heading = "Library"; break;
+            case "playlists": heading = "Playlists"; break;
+            case "equalizer": heading = "Sound"; break;
+            case "settings": heading = "Settings"; break;
+            case "now": heading = "Now Playing"; break;
+            default: heading = "Home"; break;
+        }
 
-        TextView offline = pill("●  OFFLINE READY", Color.rgb(105, 215, 170));
-        bar.addView(offline);
+        TextView title = makeText(heading, 28, WHITE, false);
+        title.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView avatar = makeText("A", 15, WHITE, false);
+        avatar.setGravity(Gravity.CENTER);
+        GradientDrawable avatarBg = new GradientDrawable();
+        avatarBg.setColor(Color.rgb(38, 38, 40));
+        avatarBg.setCornerRadius(dp(30));
+        avatarBg.setStroke(dp(1), 0x38FFFFFF);
+        avatar.setBackground(avatarBg);
+        bar.addView(avatar, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
         parent.addView(bar);
-        addDivider(parent);
     }
 
     private void buildHomePage() {
@@ -609,7 +617,7 @@ public final class MainActivity extends Activity {
         search.setHint("⌕   Search songs, artists or albums");
         search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         search.setPadding(dp(15), 0, dp(15), 0);
-        search.setBackground(glassBackground(18, Color.rgb(35, 34, 48)));
+        search.setBackground(glassBackground(20, Color.rgb(29, 29, 31)));
         pageContainer.addView(search, marginParams(-1, 50, 0, 0, 0, 14));
 
         LinearLayout list = new LinearLayout(this);
@@ -907,7 +915,7 @@ public final class MainActivity extends Activity {
         lyricText = makeText(currentLyricText(), 17, WHITE, true);
         lyricText.setGravity(Gravity.CENTER);
         lyricText.setPadding(dp(15), dp(16), dp(15), dp(18));
-        lyricText.setBackground(glassBackground(18, Color.rgb(36, 30, 50)));
+        lyricText.setBackground(glassBackground(18, Color.rgb(29, 29, 31)));
         pageContainer.addView(lyricText, marginParams(-1, -2, 0, 0, 0, 10));
         updateProgressViews();
         updateLyricLine();
@@ -931,7 +939,7 @@ public final class MainActivity extends Activity {
             LinearLayout item = horizontal();
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(9), dp(8), dp(7), dp(8));
-            item.setBackground(glassBackground(17, Color.rgb(24, 24, 35)));
+            item.setBackground(glassBackground(15, Color.rgb(25, 25, 27)));
 
             TextView cover = makeText("♫", 23, WHITE, true);
             cover.setGravity(Gravity.CENTER);
@@ -978,7 +986,7 @@ public final class MainActivity extends Activity {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(13), dp(12), dp(13), dp(12));
-        row.setBackground(glassBackground(17, Color.rgb(25, 25, 37)));
+        row.setBackground(glassBackground(16, PANEL));
         TextView symbol = makeText(icon, 23, Color.rgb(255, 138, 161), true);
         symbol.setGravity(Gravity.CENTER);
         row.addView(symbol, new LinearLayout.LayoutParams(dp(37), dp(38)));
@@ -1010,96 +1018,155 @@ public final class MainActivity extends Activity {
         return card;
     }
 
+
     private void buildMiniPlayer(LinearLayout parent) {
         Track track = getCurrentTrack();
         if (track == null) return;
+
         miniContainer = horizontal();
         miniContainer.setGravity(Gravity.CENTER_VERTICAL);
-        miniContainer.setPadding(dp(10), dp(8), dp(10), dp(8));
-        miniContainer.setBackground(glassBackground(18, Color.rgb(38, 34, 49)));
+        miniContainer.setPadding(dp(9), dp(7), dp(7), dp(7));
+        GradientDrawable miniBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(66, 35, 31), Color.rgb(38, 30, 30), Color.rgb(25, 25, 27)});
+        miniBg.setCornerRadius(dp(38));
+        miniBg.setStroke(dp(1), 0x78FFFFFF);
+        miniContainer.setBackground(miniBg);
+        miniContainer.setElevation(dp(9));
 
-        TextView art = makeText("♫", 20, WHITE, true);
+        TextView art = makeText("♫", 21, WHITE, true);
         art.setGravity(Gravity.CENTER);
         art.setBackground(artworkBackground(track.title));
-        miniContainer.addView(art, new LinearLayout.LayoutParams(dp(45), dp(45)));
+        miniContainer.addView(art, new LinearLayout.LayoutParams(dp(47), dp(47)));
+
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
-        details.setPadding(dp(10), 0, 0, 0);
-        miniTitle = makeText(track.title, 12, WHITE, true);
+        details.setGravity(Gravity.CENTER_VERTICAL);
+        details.setPadding(dp(10), 0, dp(4), 0);
+        miniTitle = makeText(track.title, 12, WHITE, false);
         miniTitle.setMaxLines(1);
         miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        miniArtist = makeText(track.artist, 10, MUTED, false);
+        miniArtist = makeText(track.artist, 10, Color.rgb(196, 190, 188), false);
+        miniArtist.setMaxLines(1);
+        miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         details.addView(miniTitle);
-        details.addView(miniArtist);
+        details.addView(miniArtist, marginParams(-1, -2, 0, dp(3), 0, 0));
         miniContainer.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
-        miniPlay = makeText(controller != null && controller.isPlaying() ? "Ⅱ" : "▶", 20, WHITE, true);
+
+        miniPlay = makeText(controller != null && controller.isPlaying() ? "Ⅱ" : "▶", 21, WHITE, true);
         miniPlay.setGravity(Gravity.CENTER);
         miniPlay.setOnClickListener(v -> togglePlayback());
-        miniContainer.addView(miniPlay, new LinearLayout.LayoutParams(dp(42), dp(44)));
+        miniContainer.addView(miniPlay, new LinearLayout.LayoutParams(dp(42), dp(45)));
+
+        TextView next = makeText("»", 25, WHITE, true);
+        next.setGravity(Gravity.CENTER);
+        next.setOnClickListener(v -> {
+            if (controller != null) controller.seekToNextMediaItem();
+        });
+        miniContainer.addView(next, new LinearLayout.LayoutParams(dp(42), dp(45)));
+
         miniContainer.setOnClickListener(v -> navigate("now"));
-        parent.addView(miniContainer, marginParams(-1, 62, 0, dp(7), 0, 6));
+        parent.addView(miniContainer, marginParams(-1, 64, 0, dp(7), 0, dp(7)));
     }
 
+
     private void buildBottomNavigation(LinearLayout parent) {
+        LinearLayout shell = horizontal();
+        shell.setGravity(Gravity.CENTER_VERTICAL);
+
         LinearLayout nav = horizontal();
         nav.setGravity(Gravity.CENTER);
-        nav.setPadding(0, dp(7), 0, dp(3));
+        nav.setPadding(dp(4), dp(5), dp(4), dp(5));
+        GradientDrawable navBg = new GradientDrawable();
+        navBg.setColor(0xED1D1D1F);
+        navBg.setCornerRadius(dp(38));
+        navBg.setStroke(dp(1), 0x70FFFFFF);
+        nav.setBackground(navBg);
+        nav.setElevation(dp(10));
+
         String[][] items = {
-                {"⌂","Home","home"},
-                {"♫","Library","library"},
-                {"▤","Playlists","playlists"},
-                {"☷","Sound","equalizer"},
-                {"⚙","More","settings"}
+                {"⌂", "Home", "home"},
+                {"♫", "Library", "library"},
+                {"▤", "Playlists", "playlists"},
+                {"☷", "Sound", "equalizer"},
+                {"⚙", "More", "settings"}
         };
         for (String[] item : items) {
-            boolean selected = currentPage.equals(item[2]) ||
-                    ("now".equals(currentPage) && "library".equals(item[2]));
+            boolean selected = currentPage.equals(item[2]);
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
-            TextView icon = makeText(item[0], 19, selected ? PINK : MUTED, true);
+            if (selected) {
+                GradientDrawable active = new GradientDrawable();
+                active.setColor(0x24FF8052);
+                active.setCornerRadius(dp(25));
+                cell.setBackground(active);
+            }
+            TextView icon = makeText(item[0], 19, selected ? PINK : WHITE, true);
             icon.setGravity(Gravity.CENTER);
-            TextView label = makeText(item[1], 9, selected ? WHITE : MUTED, selected);
+            TextView label = makeText(item[1], 9, selected ? PINK : Color.rgb(205, 205, 208), false);
             label.setGravity(Gravity.CENTER);
             cell.addView(icon);
             cell.addView(label);
             cell.setOnClickListener(v -> navigate(item[2]));
-            nav.addView(cell, new LinearLayout.LayoutParams(0, dp(47), 1));
+            nav.addView(cell, new LinearLayout.LayoutParams(0, dp(49), 1));
         }
-        parent.addView(nav);
+
+        shell.addView(nav, new LinearLayout.LayoutParams(0, dp(59), 1));
+
+        TextView search = makeText("⌕", 30, PINK, false);
+        search.setGravity(Gravity.CENTER);
+        GradientDrawable searchBg = new GradientDrawable();
+        searchBg.setColor(0xED1D1D1F);
+        searchBg.setCornerRadius(dp(34));
+        searchBg.setStroke(dp(1), 0x70FFFFFF);
+        search.setBackground(searchBg);
+        search.setElevation(dp(10));
+        search.setContentDescription("Search music");
+        search.setOnClickListener(v -> navigate("library"));
+        shell.addView(search, marginParams(58, 58, dp(8), 0, 0, 0));
+
+        parent.addView(shell, marginParams(-1, 61, 0, 0, 0, 0));
     }
 
     private void buildTopSpacer() {
         // Kept as an explicit hook for future native screen transitions.
     }
 
+
     private LinearLayout glassCard(boolean hero) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(glassBackground(hero ? 25 : 18,
-                hero ? Color.rgb(42, 33, 54) : PANEL));
-        card.setElevation(dp(hero ? 8 : 2));
+        card.setBackground(glassBackground(hero ? 24 : 18,
+                hero ? Color.rgb(29, 29, 31) : PANEL));
+        card.setElevation(dp(hero ? 3 : 1));
         return card;
     }
 
     private GradientDrawable glassBackground(int radiusDp, int color) {
         GradientDrawable drawable = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{blend(color, Color.WHITE, 0.06f), color, blend(color, Color.BLACK, 0.04f)});
+                new int[]{blend(color, Color.WHITE, 0.035f), color, blend(color, Color.BLACK, 0.025f)});
         drawable.setCornerRadius(dp(radiusDp));
-        drawable.setStroke(dp(1), 0x2AFFFFFF);
+        drawable.setStroke(dp(1), 0x25FFFFFF);
         return drawable;
     }
 
     private GradientDrawable artworkBackground(String seed) {
         int hash = seed == null ? 1 : Math.abs(seed.hashCode());
-        int[] colors = new int[]{
-                Color.rgb(120 + hash % 65, 48 + hash % 55, 106 + hash % 80),
-                Color.rgb(35 + hash % 50, 75 + hash % 70, 115 + hash % 90)
+        int[][] palettes = {
+                {0xFFB34C35, 0xFF582B31},
+                {0xFF315C9A, 0xFF172D53},
+                {0xFF9B7130, 0xFF4D351F},
+                {0xFF5E478B, 0xFF282044},
+                {0xFF247B69, 0xFF183B37},
+                {0xFF8D4350, 0xFF3C252E}
         };
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+        int[] palette = palettes[hash % palettes.length];
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, palette);
         bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), 0x40FFFFFF);
+        bg.setStroke(dp(1), 0x35FFFFFF);
         return bg;
     }
 
@@ -1128,16 +1195,17 @@ public final class MainActivity extends Activity {
         return text;
     }
 
+
     private TextView actionButton(String label, boolean primary) {
-        TextView button = makeText(label, 12, WHITE, true);
+        TextView button = makeText(label, 13, WHITE, true);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        button.setPadding(dp(13), dp(9), dp(13), dp(9));
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                primary ? new int[]{PINK, PURPLE}
-                        : new int[]{Color.rgb(44, 42, 58), Color.rgb(35, 35, 49)});
-        bg.setCornerRadius(dp(15));
-        bg.setStroke(dp(1), 0x40FFFFFF);
+                primary ? new int[]{PINK, Color.rgb(255, 105, 70)}
+                        : new int[]{Color.rgb(38, 38, 40), Color.rgb(29, 29, 31)});
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), primary ? 0x40FFFFFF : 0x28FFFFFF);
         button.setBackground(bg);
         button.setClickable(true);
         button.setFocusable(true);
@@ -1145,13 +1213,14 @@ public final class MainActivity extends Activity {
     }
 
     private TextView controlButton(String symbol, boolean primary) {
-        TextView button = makeText(symbol, primary ? 25 : 18,
-                primary ? WHITE : MUTED, true);
+        TextView button = makeText(symbol, primary ? 25 : 20,
+                primary ? WHITE : Color.rgb(225, 225, 227), true);
         button.setGravity(Gravity.CENTER);
         if (primary) {
             GradientDrawable bg = new GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR, new int[]{PINK, PURPLE});
-            bg.setCornerRadius(dp(25));
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{PINK, Color.rgb(255, 105, 70)});
+            bg.setCornerRadius(dp(28));
             button.setBackground(bg);
         }
         return button;
@@ -1169,21 +1238,23 @@ public final class MainActivity extends Activity {
         parent.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
     }
 
+
     private void sectionHeading(String title, String subtitle) {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = makeText(title, 18, WHITE, true);
+        TextView name = makeText(title, 19, WHITE, false);
+        name.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(makeText(subtitle, 9, MUTED, true));
-        pageContainer.addView(row, marginParams(-1, -2, dp(2), dp(9), dp(2), 10));
+        pageContainer.addView(row, marginParams(-1, -2, dp(2), dp(14), dp(2), 10));
     }
 
     private View pageTitle(String title, String subtitle) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(2), dp(13), 0, dp(17));
-        box.addView(makeText(title, 27, WHITE, true));
-        box.addView(makeText(subtitle, 12, MUTED, false), marginParams(-1, -2, 0, dp(5), 0, 0));
+        box.setPadding(dp(2), dp(1), 0, dp(14));
+        TextView description = makeText(subtitle, 12, MUTED, false);
+        box.addView(description);
         return box;
     }
 
