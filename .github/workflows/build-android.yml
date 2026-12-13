@@ -1,18 +1,10 @@
-name: Build Aurora Android APK
+name: Build Aurora Native Android APK
 
 on:
   push:
     branches: [main]
     paths:
       - "android/**"
-      - "index.html"
-      - "app.js"
-      - "app.bundle.gz"
-      - "styles-loader.js"
-      - "styles.bundle.gz"
-      - "liquid-glass.css"
-      - "manifest.json"
-      - "assets/**"
       - ".github/workflows/build-android.yml"
   workflow_dispatch:
 
@@ -20,25 +12,16 @@ permissions:
   contents: write
 
 concurrency:
-  group: aurora-android-build
+  group: aurora-native-android-build
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Assemble installable debug APK
+    name: Build native offline Android app
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Validate offline music assets
-        run: |
-          gzip -t app.bundle.gz
-          gzip -t styles.bundle.gz
-          gzip -dc app.bundle.gz > "$RUNNER_TEMP/aurora-app.js"
-          node --check "$RUNNER_TEMP/aurora-app.js"
-          test -s liquid-glass.css
-          test -s android/app/src/main/assets/www/index.html
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -49,7 +32,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "8.13"
+
+      - name: Verify native app has no WebView dependency
+        run: |
+          ! grep -R "android.webkit.WebView\|androidx.webkit" android/app/src/main/java android/app/build.gradle android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
@@ -58,20 +45,21 @@ jobs:
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Music-Android-APK
+          name: Aurora-Music-Native-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish latest APK release
+      - name: Publish native APK release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          NOTES="Native Android music player. Playback uses Media3/ExoPlayer and a MediaSessionService for background audio and Android media controls. The music library is local to the phone; no WebView, website runtime, account or streaming backend is required."
           if gh release view android-build >/dev/null 2>&1; then
             gh release upload android-build "$APK" --clobber
-            gh release edit android-build --title "Aurora Music Player — Android APK" --notes "Installable Android debug APK built from the latest main branch. This app includes the offline music player packaged inside the APK."
+            gh release edit android-build --title "Aurora Music Player — Native Android APK" --notes "$NOTES"
           else
-            gh release create android-build "$APK" --target main --prerelease --title "Aurora Music Player — Android APK" --notes "Installable Android debug APK. The web music player assets are packaged locally inside the APK for offline-first use."
+            gh release create android-build "$APK" --target main --prerelease --title "Aurora Music Player — Native Android APK" --notes "$NOTES"
           fi
