@@ -1,62 +1,51 @@
-# Aurora Music Player
+# Aurora Music Player — Native Android Edition
 
-Aurora is a responsive, offline-first personal music player with an Apple Music-inspired Liquid Glass interface. It is built with HTML, CSS and vanilla JavaScript, with a native Android WebView shell.
+Aurora is a native Android offline music player with a premium dark Liquid Glass-inspired interface. The Android application is written in Java and uses Android views plus AndroidX Media3/ExoPlayer. **The installed APK does not use WebView, HTML, JavaScript, a website or an online backend.**
 
-## Listen offline
+## Android app
 
-- Import your own MP3, WAV, FLAC, OGG, M4A, AAC and other browser-supported audio files.
-- Keep imported audio in the device/browser's IndexedDB storage. Your music is not uploaded to a server.
-- Play, pause, seek, skip, shuffle and repeat.
-- Search tracks, build playlists and save liked songs.
-- Load synchronized `.lrc` lyrics.
-- Use a 10-band equalizer and Flat, Bass Boost, Vocal, Warm, Nightcore and Slowed presets.
-- Add bass boost and reverb, and enjoy the audio visualizer.
-- Install the web version as a PWA or build the native Android APK.
+- Native Android activity and UI.
+- Device music library scan through Android MediaStore.
+- Import individual audio files through Android's system document picker.
+- Offline local playback for device-supported audio formats.
+- Background playback through Media3 `MediaSessionService`.
+- Android media notification, lock-screen and headset media controls through MediaSession.
+- Play, pause, previous, next, seek, shuffle and repeat.
+- Liked songs and locally saved playlists.
+- LRC timed lyrics import and display.
+- Android system Equalizer, Bass Boost and Virtualizer integration where the device supports those audio effects.
+- Local preferences; no account and no cloud music upload.
 
-## Android APK
+## Download
 
-The `android/` folder contains a native Android WebView host. The player HTML, styles, scripts and assets are packaged into the APK, so the app interface does not need an internet connection after installation.
+The **Build Aurora Native Android APK** GitHub Actions workflow builds a debug APK on pushes that change `android/**`.
 
-The Android file picker uses the system document picker to import audio tracks and `.lrc` lyrics. The library remains local to the installed app.
+- [Download latest native Android APK](https://github.com/Nightowl-VPN/aurora-music-player/releases/download/android-build/app-debug.apk)
+- [GitHub Releases](https://github.com/Nightowl-VPN/aurora-music-player/releases/tag/android-build)
+- [Build workflow](https://github.com/Nightowl-VPN/aurora-music-player/actions/workflows/build-android.yml)
 
-### Download the APK
+## Build locally
 
-Every successful push to `main` that changes app or Android files triggers the **Build Aurora Android APK** workflow. The workflow:
-1. Builds the debug APK.
-2. Uploads an Actions artifact named `Aurora-Music-Android-APK`.
-3. Publishes or updates the public prerelease at [GitHub Releases](https://github.com/Nightowl-VPN/aurora-music-player/releases/tag/android-build).
-
-### Build locally
-
-Install JDK 17, Android SDK platform 35 and Gradle 8.11.1, then run:
+Requirements: JDK 17, Android SDK Platform 36, Gradle 8.13.
 
 ```bash
 cd android
 gradle --no-daemon :app:assembleDebug
 ```
 
-APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+APK output:
 
-## Web version
+`android/app/build/outputs/apk/debug/app-debug.apk`
 
-Open the [Aurora web app](https://aurora-music-player-iota.vercel.app). To run the static site locally, serve the repository root over localhost:
+## Privacy and storage
 
-```bash
-python -m http.server 8080
-```
+Aurora reads the device's shared audio library only after the user grants Android audio permission. Files selected through the system document picker are kept as persistent local URI references. Playlists and favourites are stored in app-private preferences. Aurora does not upload music files.
 
-Then open http://localhost:8080.
-
-## Cloudflare Pages
-
-- Framework preset: **None**
-- Build command: leave blank
-- Build output directory: `/`
+Uninstalling the app or clearing app data removes Aurora's saved playlists and favourites. It does not delete the original audio files.
 
 ## Notes
 
-- Aurora plays user-selected local files; it does not download or stream music from Spotify, Apple Music, YouTube Music or SoundCloud.
-- The APK is currently a debug build for direct installation/testing, not a Play Store-signed release.
-- Audio format support depends on the Android device/browser codecs.
-- Clearing app storage or uninstalling the Android app removes its local library. Keep original music files backed up separately.
-- Background playback and Android lock-screen media controls are not yet native integrations in this version.
+- Audio format support depends on Android's installed decoders.
+- Equalizer, bass and virtualizer effects depend on device/vendor support.
+- The APK produced by Actions is a debug-signed test build, not a Play Store release-signed APK.
+- The repository also retains the separately hosted web demonstration, but it is not included in or used by the native Android APK.
