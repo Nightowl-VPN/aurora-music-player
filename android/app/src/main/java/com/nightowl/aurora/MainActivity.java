@@ -69,7 +69,7 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public final class MainActivity extends ComponentActivity {
+public final class MainActivity extends Activity {
     private static final int REQ_AUDIO_PERMISSION = 1001;
     private static final int REQ_NOTIFICATION_PERMISSION = 1002;
     private static final int REQ_IMPORT_AUDIO = 1003;
