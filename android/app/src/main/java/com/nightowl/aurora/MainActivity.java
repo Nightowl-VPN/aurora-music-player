@@ -674,7 +674,7 @@ public final class MainActivity extends Activity {
                         () -> { activePlaylist = name; renderMain(); }));
             }
         }
-        TextView liked = shortcutRow("♡", "Liked Songs",
+        View liked = shortcutRow("♡", "Liked Songs",
                 favourites.size() + " favourite tracks",
                 () -> { activePlaylist = "__liked__"; renderMain(); });
         pageContainer.addView(liked);
