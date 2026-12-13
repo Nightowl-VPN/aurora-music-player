@@ -1,9 +1,10 @@
-const CACHE_NAME = 'aurora-shell-v1';
+const CACHE_NAME = 'aurora-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
   './styles-loader.js',
+  './liquid-glass.css',
   './styles.bundle.gz',
   './app.js',
   './app.bundle.gz',
