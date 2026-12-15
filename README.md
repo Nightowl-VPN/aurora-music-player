@@ -16,6 +16,27 @@ Aurora is a native Android offline music player with a premium dark Liquid Glass
 - Android system Equalizer, Bass Boost and Virtualizer integration where the device supports those audio effects.
 - Local preferences; no account and no cloud music upload.
 
+### 3.0 Liquid Glass redesign
+
+Apple Music-inspired (not affiliated with Apple) dark Liquid Glass interface in
+native Android views: frosted translucent glass cards/bars with accent-tinted
+gradients and bright edge highlights, floating glass mini-player, glass bottom
+tab bar (Home / Library / Search / Playlists / More) with a shuffle-all button,
+and a full-screen Now Playing with large rounded album artwork, glass action
+cluster (Queue / Sleep / Speed / Sound) and lyrics.
+
+New in 3.0:
+
+- Real album artwork loaded from the device library (gradient fallback).
+- Dedicated Search page; Albums and Artists browsing with play-all/shuffle.
+- Up Next queue view with jump-to and remove; long-press any song for
+  Play Next / Add to Queue / Add to Playlist / Favourite.
+- Recently played and Most played sections (stored locally only).
+- Sleep timer (5–60 minutes), playback speed 0.5×–2×.
+- Library sorting: title, artist, album, recently added, longest.
+- Six selectable accent colours for the glass theme.
+- Shuffle-all from Home or the bottom bar.
+
 ## Download
 
 The **Build Aurora Native Android APK** GitHub Actions workflow builds a debug APK on pushes that change `android/**`.

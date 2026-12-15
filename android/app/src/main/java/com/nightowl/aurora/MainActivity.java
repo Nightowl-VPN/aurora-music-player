@@ -10,7 +10,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
@@ -25,11 +28,14 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.ViewOutlineProvider;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -54,6 +60,7 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -80,8 +87,18 @@ public final class MainActivity extends Activity {
     private static final int PANEL_LIGHT = Color.rgb(40, 40, 42);
     private static final int WHITE = Color.rgb(248, 248, 248);
     private static final int MUTED = Color.rgb(151, 151, 156);
-    private static final int PINK = Color.rgb(255, 128, 82); // Aurora warm-orange accent
-    private static final int PURPLE = Color.rgb(220, 112, 73);
+    // Accent is user-selectable (Settings); defaults to Aurora warm orange.
+    private static int PINK = Color.rgb(255, 128, 82);
+    private static int PURPLE = Color.rgb(220, 112, 73);
+    private static final int[] ACCENTS = {
+            Color.rgb(255, 128, 82),   // Aurora orange
+            Color.rgb(250, 45, 85),    // Rose
+            Color.rgb(175, 82, 222),   // Violet
+            Color.rgb(10, 132, 255),   // Blue
+            Color.rgb(48, 209, 88),    // Green
+            Color.rgb(255, 214, 10)    // Gold
+    };
+    private static final String[] ACCENT_NAMES = {"Aurora", "Rose", "Violet", "Blue", "Green", "Gold"};
 
     private final Executor diskExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -113,11 +130,32 @@ public final class MainActivity extends Activity {
     private boolean isSeeking = false;
     private boolean repeatOne = false;
     private String searchQuery = "";
+    private int accentIndex = 0;
+    private String sortMode = "title";
+    private float playbackSpeed = 1.0f;
+    private long sleepTimerEndMs = 0L;
+    private String groupTitle = null;
+    private final ArrayList<Track> groupTracks = new ArrayList<>();
+    private final ArrayList<String> recentlyPlayed = new ArrayList<>();
+    private final HashMap<String, Integer> playCounts = new HashMap<>();
+    private final HashMap<String, Bitmap> artworkCache = new HashMap<>();
+    private final Runnable sleepTimerRunnable = new Runnable() {
+        @Override public void run() {
+            sleepTimerEndMs = 0L;
+            if (controller != null && controller.isPlaying()) controller.pause();
+            Toast.makeText(MainActivity.this, "Sleep timer: playback paused.", Toast.LENGTH_LONG).show();
+            renderMain();
+        }
+    };
 
     private final Player.Listener playerListener = new Player.Listener() {
         @Override
         public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+            if (mediaItem != null && mediaItem.localConfiguration != null) {
+                recordPlay(mediaItem.localConfiguration.uri.toString());
+            }
             refreshLiveUi();
+            if ("now".equals(currentPage) || "queue".equals(currentPage)) renderMain();
         }
 
         @Override
@@ -230,7 +268,8 @@ public final class MainActivity extends Activity {
                             MediaStore.Audio.Media.ARTIST,
                             MediaStore.Audio.Media.ALBUM,
                             MediaStore.Audio.Media.DURATION,
-                            MediaStore.Audio.Media.ALBUM_ID
+                            MediaStore.Audio.Media.ALBUM_ID,
+                            MediaStore.Audio.Media.DATE_ADDED
                     };
                     String selection = MediaStore.Audio.Media.DURATION + " > ?";
                     String[] selectionArgs = new String[]{"1000"};
@@ -244,6 +283,7 @@ public final class MainActivity extends Activity {
                         int albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM);
                         int durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
                         int albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID);
+                        int dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED);
                         while (cursor.moveToNext()) {
                             long id = cursor.getLong(idCol);
                             Uri uri = ContentUris.withAppendedId(collection, id);
@@ -253,7 +293,8 @@ public final class MainActivity extends Activity {
                             long duration = cursor.getLong(durationCol);
                             long albumId = cursor.getLong(albumIdCol);
                             Uri art = Uri.parse("content://media/external/audio/albumart/" + albumId);
-                            found.add(new Track(uri.toString(), title, artist, album, duration, art.toString()));
+                            long dateAdded = dateCol >= 0 ? cursor.getLong(dateCol) : 0L;
+                            found.add(new Track(uri.toString(), title, artist, album, duration, art.toString(), dateAdded));
                         }
                     }
                 } catch (Exception ignored) {
@@ -302,7 +343,7 @@ public final class MainActivity extends Activity {
         if (title == null || title.trim().isEmpty()) title = "Imported audio";
         if (artist == null || artist.trim().isEmpty()) artist = "Unknown artist";
         if (album == null || album.trim().isEmpty()) album = "Imported";
-        return new Track(uri.toString(), title, artist, album, duration, null);
+        return new Track(uri.toString(), title, artist, album, duration, null, 0L);
     }
 
     private String queryDisplayName(Uri uri) {
@@ -454,6 +495,22 @@ public final class MainActivity extends Activity {
                 playlists.put(name, values);
             }
         } catch (Exception ignored) { }
+        accentIndex = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
+        applyAccent(accentIndex);
+        sortMode = prefs.getString("sort", "title");
+        playbackSpeed = prefs.getFloat("speed", 1.0f);
+        try {
+            JSONArray recent = new JSONArray(prefs.getString("recently_played", "[]"));
+            for (int i = 0; i < recent.length(); i++) recentlyPlayed.add(recent.getString(i));
+        } catch (Exception ignored) { }
+        try {
+            JSONObject counts = new JSONObject(prefs.getString("play_counts", "{}"));
+            Iterator<String> keys = counts.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                playCounts.put(key, counts.optInt(key, 0));
+            }
+        } catch (Exception ignored) { }
         SharedPreferences effects = getSharedPreferences("aurora_audio", MODE_PRIVATE);
         bassStrength = effects.getInt("bass", 0);
         virtualizerStrength = effects.getInt("virtualizer", 0);
@@ -484,10 +541,59 @@ public final class MainActivity extends Activity {
     }
 
 
+    private void applyAccent(int index) {
+        PINK = ACCENTS[index];
+        PURPLE = blend(PINK, Color.rgb(120, 40, 160), 0.45f);
+    }
+
+    private void recordPlay(String uri) {
+        recentlyPlayed.remove(uri);
+        recentlyPlayed.add(0, uri);
+        while (recentlyPlayed.size() > 30) recentlyPlayed.remove(recentlyPlayed.size() - 1);
+        Integer count = playCounts.get(uri);
+        playCounts.put(uri, count == null ? 1 : count + 1);
+        JSONArray recent = new JSONArray();
+        for (String value : recentlyPlayed) recent.put(value);
+        JSONObject counts = new JSONObject();
+        try {
+            for (Map.Entry<String, Integer> e : playCounts.entrySet()) counts.put(e.getKey(), e.getValue());
+        } catch (JSONException ignored) { }
+        getSharedPreferences("aurora_library", MODE_PRIVATE).edit()
+                .putString("recently_played", recent.toString())
+                .putString("play_counts", counts.toString()).apply();
+    }
+
+    private ArrayList<Track> tracksForUris(List<String> uris, int limit) {
+        ArrayList<Track> result = new ArrayList<>();
+        for (String uri : uris) {
+            Track found = findTrack(uri);
+            if (found != null) result.add(found);
+            if (result.size() >= limit) break;
+        }
+        return result;
+    }
+
+    private ArrayList<Track> mostPlayedTracks(int limit) {
+        ArrayList<Track> sorted = new ArrayList<>(tracks);
+        Collections.sort(sorted, (a, b) -> Integer.compare(
+                playCounts.containsKey(b.uri) ? playCounts.get(b.uri) : 0,
+                playCounts.containsKey(a.uri) ? playCounts.get(a.uri) : 0));
+        ArrayList<Track> result = new ArrayList<>();
+        for (Track t : sorted) {
+            if (!playCounts.containsKey(t.uri)) break;
+            result.add(t);
+            if (result.size() >= limit) break;
+        }
+        return result;
+    }
+
     private void renderMain() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        GradientDrawable rootBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{blend(BG, PINK, 0.14f), BG, blend(BG, PURPLE, 0.10f)});
+        root.setBackground(rootBg);
         root.setPadding(dp(15), dp(6), dp(15), dp(5));
         setContentView(root);
 
@@ -506,6 +612,11 @@ public final class MainActivity extends Activity {
 
         switch (currentPage) {
             case "library": buildLibraryPage(); break;
+            case "search": buildSearchPage(); break;
+            case "albums": buildGroupIndexPage(true); break;
+            case "artists": buildGroupIndexPage(false); break;
+            case "group": buildGroupPage(); break;
+            case "queue": buildQueuePage(); break;
             case "playlists": buildPlaylistsPage(); break;
             case "equalizer": buildEqualizerPage(); break;
             case "settings": buildSettingsPage(); break;
@@ -527,6 +638,11 @@ public final class MainActivity extends Activity {
         String heading;
         switch (currentPage) {
             case "library": heading = "Library"; break;
+            case "search": heading = "Search"; break;
+            case "albums": heading = "Albums"; break;
+            case "artists": heading = "Artists"; break;
+            case "group": heading = groupTitle == null ? "Collection" : groupTitle; break;
+            case "queue": heading = "Up Next"; break;
             case "playlists": heading = "Playlists"; break;
             case "equalizer": heading = "Sound"; break;
             case "settings": heading = "Settings"; break;
@@ -578,6 +694,24 @@ public final class MainActivity extends Activity {
         stats.addView(statCard(String.valueOf(playlists.size()), "PLAYLISTS"), weightParams(1, 82, dp(5)));
         pageContainer.addView(stats, marginParams(-1, -2, 0, 0, 0, 18));
 
+        ArrayList<Track> recentPlayed = tracksForUris(recentlyPlayed, 5);
+        if (!recentPlayed.isEmpty()) {
+            sectionHeading("Recently played", "CONTINUE LISTENING");
+            addTrackRows(pageContainer, recentPlayed, true);
+        }
+        ArrayList<Track> mostPlayed = mostPlayedTracks(5);
+        if (mostPlayed.size() > 1) {
+            sectionHeading("Most played", "YOUR FAVOURITES ON REPEAT");
+            addTrackRows(pageContainer, mostPlayed, true);
+        }
+        sectionHeading("Browse", "ALBUMS & ARTISTS");
+        pageContainer.addView(shortcutRow("▦", "Albums", groupTracksBy(true).size() + " albums",
+                () -> navigate("albums")));
+        pageContainer.addView(shortcutRow("◉", "Artists", groupTracksBy(false).size() + " artists",
+                () -> navigate("artists")));
+        pageContainer.addView(shortcutRow("⤨", "Shuffle all", "Play your whole library in a new order",
+                this::shuffleAll));
+
         sectionHeading("Recently added", "ON THIS DEVICE");
         if (tracks.isEmpty()) {
             pageContainer.addView(emptyCard(
@@ -609,6 +743,30 @@ public final class MainActivity extends Activity {
         actions.addView(scan, weightParams(1, 44, dp(5)));
         actions.addView(importButton, weightParams(1, 44, dp(5)));
         pageContainer.addView(actions, marginParams(-1, -2, 0, dp(14), 0, 12));
+        LinearLayout browse = horizontal();
+        TextView albumsBtn = actionButton("▦  Albums", false);
+        albumsBtn.setOnClickListener(v -> navigate("albums"));
+        TextView artistsBtn = actionButton("◉  Artists", false);
+        artistsBtn.setOnClickListener(v -> navigate("artists"));
+        browse.addView(albumsBtn, weightParams(1, 42, dp(5)));
+        browse.addView(artistsBtn, weightParams(1, 42, dp(5)));
+        pageContainer.addView(browse, marginParams(-1, -2, 0, 0, 0, 12));
+
+        String[][] sortOptions = {{"title","Title"},{"artist","Artist"},{"album","Album"},
+                {"added","Recently added"},{"duration","Longest"}};
+        LinearLayout sortRow = horizontal();
+        for (String[] option : sortOptions) {
+            final String mode = option[0];
+            TextView chip = pill(option[1], sortMode.equals(mode) ? PINK : MUTED);
+            chip.setOnClickListener(v -> {
+                sortMode = mode;
+                getSharedPreferences("aurora_library", MODE_PRIVATE).edit()
+                        .putString("sort", sortMode).apply();
+                renderMain();
+            });
+            sortRow.addView(chip, new LinearLayout.LayoutParams(0, dp(36), 1));
+        }
+        pageContainer.addView(sortRow, marginParams(-1, -2, 0, 0, 0, 12));
 
         EditText search = new EditText(this);
         search.setSingleLine(true);
@@ -631,7 +789,7 @@ public final class MainActivity extends Activity {
                 String all = (track.title + " " + track.artist + " " + track.album).toLowerCase(Locale.ROOT);
                 if (all.contains(query)) matches.add(track);
             }
-            addTrackRows(list, matches, true);
+            addTrackRows(list, sortedTracks(matches), true);
         };
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -686,6 +844,295 @@ public final class MainActivity extends Activity {
                 favourites.size() + " favourite tracks",
                 () -> { activePlaylist = "__liked__"; renderMain(); });
         pageContainer.addView(liked);
+    }
+
+
+    private void buildSearchPage() {
+        pageContainer.addView(pageTitle("Search", "Find songs, artists and albums on this phone."));
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setTextColor(WHITE);
+        search.setHintTextColor(MUTED);
+        search.setHint("⌕   Songs, artists, albums");
+        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        search.setPadding(dp(16), 0, dp(16), 0);
+        search.setBackground(glassBackground(22, Color.rgb(29, 29, 31)));
+        if (!searchQuery.isEmpty()) search.setText(searchQuery);
+        pageContainer.addView(search, marginParams(-1, 52, 0, 0, 0, 14));
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        pageContainer.addView(results);
+        Runnable run = () -> {
+            results.removeAllViews();
+            String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            searchQuery = query;
+            if (query.isEmpty()) {
+                ArrayList<Track> recent = tracksForUris(recentlyPlayed, 6);
+                if (!recent.isEmpty()) {
+                    TextView h = makeText("Recently played", 17, WHITE, true);
+                    results.addView(h, marginParams(-1, -2, dp(2), dp(4), 0, 10));
+                    addTrackRows(results, recent, true);
+                } else {
+                    results.addView(emptyCard("⌕", "Search your library",
+                            "Everything stays offline. Start typing to find a song."));
+                }
+                return;
+            }
+            ArrayList<Track> matches = new ArrayList<>();
+            for (Track t : tracks) {
+                String all = (t.title + " " + t.artist + " " + t.album).toLowerCase(Locale.ROOT);
+                if (all.contains(query)) matches.add(t);
+            }
+            TextView h = makeText(matches.size() + " result(s)", 13, MUTED, true);
+            results.addView(h, marginParams(-1, -2, dp(2), dp(2), 0, 10));
+            addTrackRows(results, matches, true);
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { run.run(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        run.run();
+    }
+
+    private LinkedHashMap<String, ArrayList<Track>> groupTracksBy(boolean byAlbum) {
+        LinkedHashMap<String, ArrayList<Track>> groups = new LinkedHashMap<>();
+        for (Track t : tracks) {
+            String key = byAlbum ? t.album : t.artist;
+            ArrayList<Track> list = groups.get(key);
+            if (list == null) { list = new ArrayList<>(); groups.put(key, list); }
+            list.add(t);
+        }
+        return groups;
+    }
+
+    private void buildGroupIndexPage(boolean byAlbum) {
+        pageContainer.addView(pageTitle(byAlbum ? "Albums" : "Artists",
+                byAlbum ? "Albums in your offline library." : "Artists in your offline library."));
+        LinkedHashMap<String, ArrayList<Track>> groups = groupTracksBy(byAlbum);
+        if (groups.isEmpty()) {
+            pageContainer.addView(emptyCard("♫", "Nothing here yet",
+                    "Scan or import music and it will be grouped automatically."));
+            return;
+        }
+        ArrayList<String> names = new ArrayList<>(groups.keySet());
+        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        for (String name : names) {
+            final ArrayList<Track> members = groups.get(name);
+            LinearLayout row = horizontal();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(9), dp(8), dp(10), dp(8));
+            row.setBackground(glassBackground(18, PANEL));
+            row.addView(artworkView(members.get(0), byAlbum ? 58 : 58, byAlbum ? 12 : 29, 24));
+            LinearLayout details = new LinearLayout(this);
+            details.setOrientation(LinearLayout.VERTICAL);
+            details.setPadding(dp(12), 0, 0, 0);
+            TextView title = makeText(name, 15, WHITE, true);
+            title.setMaxLines(1);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.addView(title);
+            String sub = members.size() + (members.size() == 1 ? " song" : " songs")
+                    + (byAlbum ? " • " + members.get(0).artist : "");
+            details.addView(makeText(sub, 11, MUTED, false), marginParams(-1, -2, 0, dp(4), 0, 0));
+            row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(makeText("›", 24, MUTED, false));
+            row.setOnClickListener(v -> {
+                groupTitle = name;
+                groupTracks.clear();
+                groupTracks.addAll(members);
+                currentPage = "group";
+                renderMain();
+            });
+            pageContainer.addView(row, marginParams(-1, -2, 0, 0, 0, 8));
+        }
+    }
+
+    private void buildGroupPage() {
+        pageContainer.addView(pageTitle(groupTitle == null ? "Collection" : groupTitle,
+                groupTracks.size() + " song(s) • Offline"));
+        if (!groupTracks.isEmpty()) {
+            LinearLayout actions = horizontal();
+            TextView playAll = actionButton("▶  Play all", true);
+            playAll.setOnClickListener(v -> playTrack(new ArrayList<>(groupTracks), 0));
+            TextView shuffle = actionButton("⤨  Shuffle", false);
+            shuffle.setOnClickListener(v -> {
+                ArrayList<Track> copy = new ArrayList<>(groupTracks);
+                Collections.shuffle(copy);
+                playTrack(copy, 0);
+                if (controller != null) controller.setShuffleModeEnabled(true);
+            });
+            actions.addView(playAll, weightParams(1, 46, dp(5)));
+            actions.addView(shuffle, weightParams(1, 46, dp(5)));
+            pageContainer.addView(actions, marginParams(-1, -2, 0, 0, 0, 14));
+            addTrackRows(pageContainer, new ArrayList<>(groupTracks), true);
+        }
+    }
+
+    private void buildQueuePage() {
+        pageContainer.addView(pageTitle("Up Next", "Your current playback queue."));
+        if (controller == null || currentQueue.isEmpty()) {
+            pageContainer.addView(emptyCard("☷", "Queue is empty",
+                    "Play a song and the queue will appear here. Long-press any song for Play Next."));
+            return;
+        }
+        int currentIndex = controller.getCurrentMediaItemIndex();
+        for (int i = 0; i < currentQueue.size(); i++) {
+            final int index = i;
+            Track track = currentQueue.get(i);
+            LinearLayout row = horizontal();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(9), dp(8), dp(8), dp(8));
+            row.setBackground(glassBackground(16, i == currentIndex
+                    ? blend(PANEL, PINK, 0.22f) : PANEL));
+            row.addView(artworkView(track, 48, 11, 20));
+            LinearLayout details = new LinearLayout(this);
+            details.setOrientation(LinearLayout.VERTICAL);
+            details.setPadding(dp(11), 0, dp(4), 0);
+            TextView title = makeText((i == currentIndex ? "▶  " : "") + track.title, 13,
+                    i == currentIndex ? PINK : WHITE, true);
+            title.setMaxLines(1);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.addView(title);
+            details.addView(makeText(track.artist, 11, MUTED, false),
+                    marginParams(-1, -2, 0, dp(3), 0, 0));
+            row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
+            if (i != currentIndex) {
+                TextView remove = makeText("✕", 16, MUTED, true);
+                remove.setGravity(Gravity.CENTER);
+                remove.setOnClickListener(v -> {
+                    if (controller != null && index < controller.getMediaItemCount()) {
+                        controller.removeMediaItem(index);
+                        if (index < currentQueue.size()) currentQueue.remove(index);
+                        renderMain();
+                    }
+                });
+                row.addView(remove, new LinearLayout.LayoutParams(dp(36), dp(42)));
+            }
+            row.setOnClickListener(v -> {
+                if (controller != null) { controller.seekTo(index, 0L); controller.play(); }
+            });
+            pageContainer.addView(row, marginParams(-1, -2, 0, 0, 0, 7));
+        }
+    }
+
+    private MediaItem mediaItemFor(Track track) {
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .setTitle(track.title).setArtist(track.artist).setAlbumTitle(track.album);
+        if (track.artworkUri != null) metadata.setArtworkUri(Uri.parse(track.artworkUri));
+        return new MediaItem.Builder().setMediaId(track.uri)
+                .setUri(Uri.parse(track.uri)).setMediaMetadata(metadata.build()).build();
+    }
+
+    private void playNext(Track track) {
+        if (controller == null || controller.getCurrentMediaItem() == null) {
+            playTrack(Collections.singletonList(track), 0);
+            return;
+        }
+        int insertAt = Math.min(controller.getCurrentMediaItemIndex() + 1, currentQueue.size());
+        controller.addMediaItem(insertAt, mediaItemFor(track));
+        currentQueue.add(insertAt, track);
+        Toast.makeText(this, "Playing next: " + track.title, Toast.LENGTH_SHORT).show();
+    }
+
+    private void addToQueue(Track track) {
+        if (controller == null || controller.getCurrentMediaItem() == null) {
+            playTrack(Collections.singletonList(track), 0);
+            return;
+        }
+        controller.addMediaItem(mediaItemFor(track));
+        currentQueue.add(track);
+        Toast.makeText(this, "Added to queue: " + track.title, Toast.LENGTH_SHORT).show();
+    }
+
+    private void shuffleAll() {
+        if (tracks.isEmpty()) {
+            Toast.makeText(this, "No music yet. Scan or import songs first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ArrayList<Track> copy = new ArrayList<>(tracks);
+        Collections.shuffle(copy);
+        playTrack(copy, 0);
+        if (controller != null) controller.setShuffleModeEnabled(true);
+    }
+
+    private void showTrackOptions(Track track) {
+        String[] options = {"Play next", "Add to queue", "Add to playlist",
+                favourites.contains(track.uri) ? "Remove from favourites" : "Add to favourites"};
+        new AlertDialog.Builder(this).setTitle(track.title)
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) playNext(track);
+                    else if (which == 1) addToQueue(track);
+                    else if (which == 2) showAddToPlaylistDialog(track);
+                    else toggleFavourite(track);
+                }).show();
+    }
+
+    private void showSleepTimerDialog() {
+        String[] labels = {"Off", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "45 minutes", "60 minutes"};
+        int[] minutes = {0, 5, 10, 15, 30, 45, 60};
+        new AlertDialog.Builder(this).setTitle("Sleep timer")
+                .setItems(labels, (dialog, which) -> {
+                    uiHandler.removeCallbacks(sleepTimerRunnable);
+                    if (minutes[which] == 0) {
+                        sleepTimerEndMs = 0L;
+                        Toast.makeText(this, "Sleep timer off.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        sleepTimerEndMs = System.currentTimeMillis() + minutes[which] * 60000L;
+                        uiHandler.postDelayed(sleepTimerRunnable, minutes[which] * 60000L);
+                        Toast.makeText(this, "Music will pause in " + minutes[which] + " minutes.",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    renderMain();
+                }).show();
+    }
+
+    private String sleepTimerLabel() {
+        if (sleepTimerEndMs <= System.currentTimeMillis()) return "Off";
+        long mins = Math.max(1, (sleepTimerEndMs - System.currentTimeMillis()) / 60000L);
+        return mins + " min left";
+    }
+
+    private void cycleSpeed() {
+        float[] speeds = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+        int index = 2;
+        for (int i = 0; i < speeds.length; i++) if (speeds[i] == playbackSpeed) index = i;
+        playbackSpeed = speeds[(index + 1) % speeds.length];
+        if (controller != null) controller.setPlaybackSpeed(playbackSpeed);
+        getSharedPreferences("aurora_library", MODE_PRIVATE).edit()
+                .putFloat("speed", playbackSpeed).apply();
+        Toast.makeText(this, "Playback speed " + speedLabel(), Toast.LENGTH_SHORT).show();
+        renderMain();
+    }
+
+    private String speedLabel() {
+        return (playbackSpeed == Math.floor(playbackSpeed)
+                ? String.valueOf((int) playbackSpeed) : String.valueOf(playbackSpeed)) + "×";
+    }
+
+    private ArrayList<Track> sortedTracks(List<Track> values) {
+        ArrayList<Track> sorted = new ArrayList<>(values);
+        switch (sortMode) {
+            case "artist":
+                Collections.sort(sorted, Comparator.comparing(
+                        (Track t) -> t.artist.toLowerCase(Locale.ROOT))
+                        .thenComparing(t -> t.title.toLowerCase(Locale.ROOT)));
+                break;
+            case "album":
+                Collections.sort(sorted, Comparator.comparing(
+                        (Track t) -> t.album.toLowerCase(Locale.ROOT))
+                        .thenComparing(t -> t.title.toLowerCase(Locale.ROOT)));
+                break;
+            case "duration":
+                Collections.sort(sorted, (a, b) -> Long.compare(b.duration, a.duration));
+                break;
+            case "added":
+                Collections.sort(sorted, (a, b) -> Long.compare(b.dateAdded, a.dateAdded));
+                break;
+            default:
+                Collections.sort(sorted, Comparator.comparing(
+                        t -> t.title.toLowerCase(Locale.ROOT)));
+        }
+        return sorted;
     }
 
     private void buildEqualizerPage() {
@@ -809,6 +1256,18 @@ public final class MainActivity extends Activity {
         pageContainer.addView(shortcutRow("♫", "Background playback",
                 "Media3 playback service with system media notification.",
                 () -> showMessage("Music playback is handled by a native Android media service. Lock-screen controls are provided by Android's media session.")));
+        pageContainer.addView(shortcutRow("◐", "Accent colour",
+                ACCENT_NAMES[accentIndex] + " • Tap to change the Liquid Glass accent",
+                this::showAccentDialog));
+        pageContainer.addView(shortcutRow("☷", "Sound Studio",
+                "Equalizer, bass boost and stereo space",
+                () -> navigate("equalizer")));
+        pageContainer.addView(shortcutRow("◷", "Sleep timer",
+                sleepTimerLabel() + " • Pause music automatically",
+                this::showSleepTimerDialog));
+        pageContainer.addView(shortcutRow("»", "Playback speed",
+                speedLabel() + " • Tap to change",
+                this::cycleSpeed));
         pageContainer.addView(shortcutRow("⌫", "Clear favourites",
                 "Remove your locally saved liked-song list.",
                 () -> new AlertDialog.Builder(this).setTitle("Clear favourites?")
@@ -817,7 +1276,7 @@ public final class MainActivity extends Activity {
                         .setPositiveButton("Clear", (d, w) -> {
                             favourites.clear(); saveFavourites(); renderMain();
                         }).show()));
-        pageContainer.addView(emptyCard("A", "Aurora Music 2.0",
+        pageContainer.addView(emptyCard("A", "Aurora Music 3.0",
                 "Native Android edition • Offline-first • No login • No cloud account"));
     }
 
@@ -836,12 +1295,12 @@ public final class MainActivity extends Activity {
         eyebrow.setGravity(Gravity.CENTER);
         pageContainer.addView(eyebrow, marginParams(-1, -2, 0, dp(7), 0, 10));
 
-        TextView artwork = makeText("♫", 66, WHITE, true);
-        artwork.setGravity(Gravity.CENTER);
-        artwork.setBackground(artworkBackground(track.title));
-        LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(dp(270), dp(270));
+        FrameLayout artwork = artworkView(track, 300, 28, 84);
+        LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(dp(300), dp(300));
         artParams.gravity = Gravity.CENTER;
-        pageContainer.addView(artwork, artParams);
+        artwork.setLayoutParams(artParams);
+        artwork.setElevation(dp(18));
+        pageContainer.addView(artwork);
 
         nowTitle = makeText(track.title, 23, WHITE, true);
         nowTitle.setGravity(Gravity.CENTER);
@@ -909,6 +1368,31 @@ public final class MainActivity extends Activity {
         controls.addView(repeat, controlParams(48));
         pageContainer.addView(controls, marginParams(-1, dp(80), 0, dp(10), 0, 10));
 
+        LinearLayout glassActions = horizontal();
+        glassActions.setPadding(dp(6), dp(8), dp(6), dp(8));
+        glassActions.setBackground(glassBackground(26, Color.rgb(30, 30, 34)));
+        String[][] actions = {{"☷", "Queue"}, {"◷", "Sleep"}, {speedLabel(), "Speed"}, {"☷", "Sound"}};
+        for (int i = 0; i < actions.length; i++) {
+            final int which = i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            TextView icon = makeText(actions[i][0], 17, WHITE, true);
+            icon.setGravity(Gravity.CENTER);
+            TextView label = makeText(actions[i][1], 9, MUTED, false);
+            label.setGravity(Gravity.CENTER);
+            cell.addView(icon);
+            cell.addView(label);
+            cell.setOnClickListener(v -> {
+                if (which == 0) navigate("queue");
+                else if (which == 1) showSleepTimerDialog();
+                else if (which == 2) cycleSpeed();
+                else navigate("equalizer");
+            });
+            glassActions.addView(cell, new LinearLayout.LayoutParams(0, dp(50), 1));
+        }
+        pageContainer.addView(glassActions, marginParams(-1, -2, 0, dp(2), 0, 12));
+
         TextView loadLyrics = actionButton("♫  Load .LRC lyrics", false);
         loadLyrics.setOnClickListener(v -> openLyricsPicker());
         pageContainer.addView(loadLyrics, marginParams(-1, 44, 0, dp(10), 0, 10));
@@ -941,10 +1425,7 @@ public final class MainActivity extends Activity {
             item.setPadding(dp(9), dp(8), dp(7), dp(8));
             item.setBackground(glassBackground(15, Color.rgb(25, 25, 27)));
 
-            TextView cover = makeText("♫", 23, WHITE, true);
-            cover.setGravity(Gravity.CENTER);
-            cover.setBackground(artworkBackground(track.title));
-            item.addView(cover, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            item.addView(artworkView(track, 52, 12, 22));
 
             LinearLayout detail = new LinearLayout(this);
             detail.setOrientation(LinearLayout.VERTICAL);
@@ -977,7 +1458,10 @@ public final class MainActivity extends Activity {
             play.setGravity(Gravity.CENTER);
             play.setOnClickListener(v -> playTrack(values, values.indexOf(track)));
             item.addView(play, new LinearLayout.LayoutParams(dp(34), dp(42)));
+            TextView duration = makeText(formatTime(track.duration), 10, MUTED, false);
+            item.addView(duration);
             item.setOnClickListener(v -> playTrack(values, values.indexOf(track)));
+            item.setOnLongClickListener(v -> { showTrackOptions(track); return true; });
             host.addView(item, marginParams(-1, -2, 0, 0, 0, 7));
         }
     }
@@ -1034,10 +1518,7 @@ public final class MainActivity extends Activity {
         miniContainer.setBackground(miniBg);
         miniContainer.setElevation(dp(9));
 
-        TextView art = makeText("♫", 21, WHITE, true);
-        art.setGravity(Gravity.CENTER);
-        art.setBackground(artworkBackground(track.title));
-        miniContainer.addView(art, new LinearLayout.LayoutParams(dp(47), dp(47)));
+        miniContainer.addView(artworkView(track, 50, 25, 20));
 
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
@@ -1087,8 +1568,8 @@ public final class MainActivity extends Activity {
         String[][] items = {
                 {"⌂", "Home", "home"},
                 {"♫", "Library", "library"},
+                {"⌕", "Search", "search"},
                 {"▤", "Playlists", "playlists"},
-                {"☷", "Sound", "equalizer"},
                 {"⚙", "More", "settings"}
         };
         for (String[] item : items) {
@@ -1114,7 +1595,7 @@ public final class MainActivity extends Activity {
 
         shell.addView(nav, new LinearLayout.LayoutParams(0, dp(59), 1));
 
-        TextView search = makeText("⌕", 30, PINK, false);
+        TextView search = makeText("⤨", 26, PINK, true);
         search.setGravity(Gravity.CENTER);
         GradientDrawable searchBg = new GradientDrawable();
         searchBg.setColor(0xED1D1D1F);
@@ -1122,8 +1603,8 @@ public final class MainActivity extends Activity {
         searchBg.setStroke(dp(1), 0x70FFFFFF);
         search.setBackground(searchBg);
         search.setElevation(dp(10));
-        search.setContentDescription("Search music");
-        search.setOnClickListener(v -> navigate("library"));
+        search.setContentDescription("Shuffle all music");
+        search.setOnClickListener(v -> shuffleAll());
         shell.addView(search, marginParams(58, 58, dp(8), 0, 0, 0));
 
         parent.addView(shell, marginParams(-1, 61, 0, 0, 0, 0));
@@ -1133,6 +1614,56 @@ public final class MainActivity extends Activity {
         // Kept as an explicit hook for future native screen transitions.
     }
 
+
+    /** Rounded album artwork with a gradient + note fallback; loads real art async. */
+    private FrameLayout artworkView(Track track, int sizeDp, int radiusDp, int glyphSp) {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(artworkBackground(track == null ? "Aurora" : track.title));
+        frame.setClipToOutline(true);
+        final int radius = dp(radiusDp);
+        frame.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+            }
+        });
+        TextView glyph = makeText("\u266B", glyphSp, 0xCCFFFFFF, true);
+        glyph.setGravity(Gravity.CENTER);
+        frame.addView(glyph, new FrameLayout.LayoutParams(-1, -1));
+        if (track != null && track.artworkUri != null) {
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            loadArtwork(track.artworkUri, image);
+        }
+        frame.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return frame;
+    }
+
+    private void loadArtwork(String artworkUri, ImageView target) {
+        Bitmap cached = artworkCache.get(artworkUri);
+        if (cached != null) { target.setImageBitmap(cached); return; }
+        target.setTag(artworkUri);
+        diskExecutor.execute(() -> {
+            Bitmap bitmap = null;
+            try {
+                Uri uri = Uri.parse(artworkUri);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    bitmap = getContentResolver().loadThumbnail(uri, new android.util.Size(512, 512), null);
+                } else {
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        if (in != null) bitmap = BitmapFactory.decodeStream(in);
+                    }
+                }
+            } catch (Exception ignored) { }
+            if (bitmap != null) {
+                artworkCache.put(artworkUri, bitmap);
+                final Bitmap loaded = bitmap;
+                runOnUiThread(() -> {
+                    if (artworkUri.equals(target.getTag())) target.setImageBitmap(loaded);
+                });
+            }
+        });
+    }
 
     private LinearLayout glassCard(boolean hero) {
         LinearLayout card = new LinearLayout(this);
@@ -1144,11 +1675,15 @@ public final class MainActivity extends Activity {
     }
 
     private GradientDrawable glassBackground(int radiusDp, int color) {
+        // Frosted Liquid Glass: translucent layered gradient, bright top edge,
+        // subtle accent tint so glass picks up the user's accent colour.
+        int top = blend(blend(color, Color.WHITE, 0.10f), PINK, 0.05f);
+        int mid = Color.argb(235, Color.red(color), Color.green(color), Color.blue(color));
+        int bottom = blend(color, Color.BLACK, 0.06f);
         GradientDrawable drawable = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{blend(color, Color.WHITE, 0.035f), color, blend(color, Color.BLACK, 0.025f)});
+                GradientDrawable.Orientation.TL_BR, new int[]{top, mid, bottom});
         drawable.setCornerRadius(dp(radiusDp));
-        drawable.setStroke(dp(1), 0x25FFFFFF);
+        drawable.setStroke(dp(1), 0x3DFFFFFF);
         return drawable;
     }
 
@@ -1308,7 +1843,7 @@ public final class MainActivity extends Activity {
                 metadata.artist == null ? "Unknown artist" : metadata.artist.toString(),
                 metadata.albumTitle == null ? "Unknown album" : metadata.albumTitle.toString(),
                 controller.getDuration() > 0 ? controller.getDuration() : 0,
-                null);
+                null, 0L);
     }
 
     private void playTrack(List<Track> values, int index) {
@@ -1319,20 +1854,10 @@ public final class MainActivity extends Activity {
         currentQueue.clear();
         currentQueue.addAll(values);
         ArrayList<MediaItem> items = new ArrayList<>();
-        for (Track track : currentQueue) {
-            MediaMetadata metadata = new MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .build();
-            items.add(new MediaItem.Builder()
-                    .setMediaId(track.uri)
-                    .setUri(Uri.parse(track.uri))
-                    .setMediaMetadata(metadata)
-                    .build());
-        }
+        for (Track track : currentQueue) items.add(mediaItemFor(track));
         try {
             controller.setMediaItems(items, index, 0L);
+            controller.setPlaybackSpeed(playbackSpeed);
             controller.prepare();
             controller.play();
             currentPage = "now";
@@ -1404,6 +1929,17 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private void showAccentDialog() {
+        new AlertDialog.Builder(this).setTitle("Accent colour")
+                .setItems(ACCENT_NAMES, (dialog, which) -> {
+                    accentIndex = which;
+                    applyAccent(accentIndex);
+                    getSharedPreferences("aurora_library", MODE_PRIVATE).edit()
+                            .putInt("accent", accentIndex).apply();
+                    renderMain();
+                }).show();
+    }
+
     private void showMessage(String message) {
         new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show();
     }
@@ -1469,6 +2005,9 @@ public final class MainActivity extends Activity {
         if ("now".equals(currentPage)) {
             currentPage = "home";
             renderMain();
+        } else if ("group".equals(currentPage) || "queue".equals(currentPage)) {
+            currentPage = "library";
+            renderMain();
         } else if (activePlaylist != null) {
             activePlaylist = null;
             renderMain();
@@ -1499,14 +2038,16 @@ public final class MainActivity extends Activity {
         final String album;
         final long duration;
         final String artworkUri;
+        final long dateAdded;
 
-        Track(String uri, String title, String artist, String album, long duration, String artworkUri) {
+        Track(String uri, String title, String artist, String album, long duration, String artworkUri, long dateAdded) {
             this.uri = uri;
             this.title = title;
             this.artist = artist;
             this.album = album;
             this.duration = duration;
             this.artworkUri = artworkUri;
+            this.dateAdded = dateAdded;
         }
     }
 
