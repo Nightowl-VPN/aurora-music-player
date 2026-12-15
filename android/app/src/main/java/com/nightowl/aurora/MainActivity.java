@@ -27,6 +27,7 @@ import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.ViewOutlineProvider;
 import android.view.View;
@@ -72,6 +73,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -100,7 +102,8 @@ public final class MainActivity extends Activity {
     };
     private static final String[] ACCENT_NAMES = {"Aurora", "Rose", "Violet", "Blue", "Green", "Gold"};
 
-    private final Executor diskExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService diskExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean destroyed = false;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final ArrayList<Track> tracks = new ArrayList<>();
     private final ArrayList<Track> currentQueue = new ArrayList<>();
@@ -138,7 +141,11 @@ public final class MainActivity extends Activity {
     private final ArrayList<Track> groupTracks = new ArrayList<>();
     private final ArrayList<String> recentlyPlayed = new ArrayList<>();
     private final HashMap<String, Integer> playCounts = new HashMap<>();
-    private final HashMap<String, Bitmap> artworkCache = new HashMap<>();
+    private final LruCache<String, Bitmap> artworkCache = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) {
+            return value == null ? 0 : value.getByteCount();
+        }
+    };
     private final Runnable sleepTimerRunnable = new Runnable() {
         @Override public void run() {
             sleepTimerEndMs = 0L;
@@ -197,7 +204,19 @@ public final class MainActivity extends Activity {
         connectPlaybackService();
         requestNotificationPermission();
         requestAudioPermission();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        uiHandler.removeCallbacks(progressTicker);
         uiHandler.post(progressTicker);
+    }
+
+    @Override
+    protected void onStop() {
+        uiHandler.removeCallbacks(progressTicker);
+        super.onStop();
     }
 
     private void connectPlaybackService() {
@@ -314,6 +333,7 @@ public final class MainActivity extends Activity {
 
             Collections.sort(found, Comparator.comparing(t -> t.title.toLowerCase(Locale.ROOT)));
             runOnUiThread(() -> {
+                if (destroyed) return;
                 tracks.clear();
                 tracks.addAll(found);
                 renderMain();
@@ -415,28 +435,35 @@ public final class MainActivity extends Activity {
     }
 
     private void importUris(List<Uri> selected) {
+        final Set<String> existingUris = new HashSet<>();
+        for (Track track : tracks) existingUris.add(track.uri);
         diskExecutor.execute(() -> {
             Set<String> saved = getSavedImportedUris();
+            ArrayList<Track> importedTracks = new ArrayList<>();
             int added = 0;
             for (Uri uri : selected) {
+                boolean persistable = false;
                 try {
                     getContentResolver().takePersistableUriPermission(uri,
                             Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    persistable = true;
                 } catch (Exception ignored) { }
-                boolean exists = false;
-                for (Track track : tracks) if (track.uri.equals(uri.toString())) { exists = true; break; }
-                if (!exists) {
+                String uriText = uri.toString();
+                if (!existingUris.contains(uriText)) {
                     Track track = readTrackMetadata(uri);
                     if (track != null) {
-                        synchronized (tracks) { tracks.add(track); }
+                        importedTracks.add(track);
+                        existingUris.add(uriText);
                         added++;
                     }
                 }
-                saved.add(uri.toString());
+                if (persistable) saved.add(uriText);
             }
             saveImportedUris(saved);
             final int importedCount = added;
             runOnUiThread(() -> {
+                if (destroyed) return;
+                tracks.addAll(importedTracks);
                 Collections.sort(tracks, Comparator.comparing(t -> t.title.toLowerCase(Locale.ROOT)));
                 renderMain();
                 Toast.makeText(this, importedCount + " track(s) imported to this phone.", Toast.LENGTH_LONG).show();
@@ -719,7 +746,7 @@ public final class MainActivity extends Activity {
                     "Scan your phone or import audio files to build your private library."));
         } else {
             ArrayList<Track> recent = new ArrayList<>(tracks);
-            Collections.reverse(recent);
+            Collections.sort(recent, (a, b) -> Long.compare(b.dateAdded, a.dateAdded));
             if (recent.size() > 8) recent = new ArrayList<>(recent.subList(0, 8));
             addTrackRows(pageContainer, recent, false);
         }
@@ -1688,7 +1715,7 @@ public final class MainActivity extends Activity {
     }
 
     private GradientDrawable artworkBackground(String seed) {
-        int hash = seed == null ? 1 : Math.abs(seed.hashCode());
+        int hash = seed == null ? 1 : (seed.hashCode() & 0x7fffffff);
         int[][] palettes = {
                 {0xFFB34C35, 0xFF582B31},
                 {0xFF315C9A, 0xFF172D53},
@@ -1788,6 +1815,8 @@ public final class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(2), dp(1), 0, dp(14));
+        TextView heading = makeText(title, 22, WHITE, true);
+        box.addView(heading, marginParams(-1, -2, 0, 0, 0, 4));
         TextView description = makeText(subtitle, 12, MUTED, false);
         box.addView(description);
         return box;
@@ -2028,6 +2057,8 @@ public final class MainActivity extends Activity {
         if (controllerFuture != null) {
             MediaController.releaseFuture(controllerFuture);
         }
+        destroyed = true;
+        diskExecutor.shutdownNow();
         super.onDestroy();
     }
 
