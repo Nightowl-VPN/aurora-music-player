@@ -2,7 +2,7 @@ name: Build Aurora Native Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, "optimize/**"]
     paths:
       - "android/**"
       - ".github/workflows/build-android.yml"
@@ -40,6 +40,10 @@ jobs:
 
       - name: Build APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
+        working-directory: android
+
+      - name: Run Android Lint
+        run: gradle --no-daemon :app:lintDebug
         working-directory: android
 
       - name: Upload APK as workflow artifact
